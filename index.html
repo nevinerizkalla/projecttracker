@@ -134,6 +134,10 @@ label.f{display:block;margin-bottom:11px}
 label.f span{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:600;letter-spacing:.02em}
 label.f input,label.f select,label.f textarea{width:100%;background:var(--plane);border:1px solid var(--edge);border-radius:10px;padding:10px}
 label.f textarea{min-height:88px;resize:vertical;font-family:inherit}
+.f-sec{border-top:1px solid var(--line);margin:2px 0 12px;padding-top:12px}
+.f-sec .h{font-size:12px;color:var(--muted);margin-bottom:9px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}
+.f-chk{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:14px;cursor:pointer}
+.f-chk input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent)}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 @media(max-width:520px){.row2{grid-template-columns:1fr}.tiles{grid-template-columns:repeat(2,1fr)}}
 .sheet-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;flex-wrap:wrap}
@@ -221,6 +225,7 @@ label.f textarea{min-height:88px;resize:vertical;font-family:inherit}
       <option value="">All work</option>
       <option value="In-house">In-house</option>
       <option value="Vendor">Vendor</option>
+      <option value="Vendor:gap">Vendor — compliance gap</option>
     </select>
     <select class="filter" id="fScope">
       <option value="active">Active only</option>
@@ -291,6 +296,29 @@ label.f textarea{min-height:88px;resize:vertical;font-family:inherit}
     <div class="row2">
       <label class="f"><span>Owner (internal)</span><input id="e_owner" placeholder="Who is accountable"></label>
       <label class="f"><span>Vendor</span><input id="e_vendor" placeholder="Leave blank if in-house"></label>
+    </div>
+    <div class="f-sec" id="e_vendorBlock" style="display:none">
+      <div class="h">Vendor compliance</div>
+      <label class="f-chk"><input type="checkbox" id="e_nda"><span>NDA signed</span></label>
+      <label class="f-chk"><input type="checkbox" id="e_secShared"><span>Security assessment shared</span></label>
+      <div class="row2">
+        <label class="f"><span>Assessment result</span>
+          <select id="e_secStatus">
+            <option value="">Not recorded yet</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Not passed</option>
+            <option value="in-progress">Follow-up in progress</option>
+          </select>
+        </label>
+        <label class="f"><span>Security tier</span>
+          <select id="e_secTier">
+            <option value="">—</option>
+            <option value="Tier 1">Tier 1</option>
+            <option value="Tier 2">Tier 2</option>
+            <option value="Tier 3">Tier 3</option>
+          </select>
+        </label>
+      </div>
     </div>
     <div class="row2">
       <label class="f"><span>Next milestone</span><input id="e_ms" placeholder="e.g. UAT sign-off"></label>
@@ -409,6 +437,26 @@ function needsFollowUp(p){
   return l ? daysSince(l.date) >= cadence(p) : daysSince(p.created||todayISO()) >= cadence(p);
 }
 function needsAttention(p){ return isActive(p) && (p.status==="blocked" || p.status==="at-risk" || isOverdue(p)); }
+
+/* ---------- vendor compliance ---------- */
+/* Only external work carries these. Blank counts as a gap rather than as "fine" --
+   an unrecorded NDA is exactly what this is meant to surface. */
+const SEC = {
+  ""           :{label:"Assessment result pending", icon:"⏳", gap:"assessment result outstanding"},
+  "in-progress":{label:"Assessment follow-up",      icon:"⏳", gap:"assessment follow-up in progress"},
+  "passed"     :{label:"Assessment passed",         icon:"🛡️"},
+  "failed"     :{label:"Assessment not passed",     icon:"⚠", gap:"assessment not passed", warn:true}
+};
+function isVendor(p){ return p.type==="Vendor"; }
+function secResult(p){ return SEC[p.secStatus] ? p.secStatus : ""; }
+function vendorGaps(p){
+  if(!isVendor(p)) return [];
+  const g = [];
+  if(!p.nda) g.push("NDA not signed");
+  if(!p.secShared) g.push("assessment not shared");
+  else if(SEC[secResult(p)].gap) g.push(SEC[secResult(p)].gap);
+  return g;
+}
 
 /* ---------- local cache ---------- */
 function cacheLocal(){
@@ -635,7 +683,8 @@ function render(){
   else if(filter.scope==="done") rows = rows.filter(p=>!isActive(p));
 
   if(filter.cat)  rows = rows.filter(p=>p.category===filter.cat);
-  if(filter.type) rows = rows.filter(p=>p.type===filter.type);
+  if(filter.type==="Vendor:gap") rows = rows.filter(p=>isVendor(p) && vendorGaps(p).length);
+  else if(filter.type) rows = rows.filter(p=>p.type===filter.type);
   if(filter.q){
     const q = filter.q.toLowerCase();
     rows = rows.filter(p => [p.name,p.vendor,p.owner,p.milestone,p.notes,p.category,p.phase,(latest(p)||{}).text]
@@ -700,6 +749,17 @@ function card(p){
   const nudge = needsFollowUp(p)
     ? '<span class="stale">⚠ '+(l ? "no update in "+daysSince(l.date)+"d" : "never updated")+'</span>' : '';
 
+  let comp = "";
+  if(isVendor(p)){
+    const s = SEC[secResult(p)];
+    const nda = p.nda ? '<span class="chip">🔒 NDA signed</span>'
+                      : '<span class="chip warn">⚠ NDA not signed</span>';
+    const sec = !p.secShared
+      ? '<span class="chip warn">⚠ Assessment not shared</span>'
+      : '<span class="chip'+(s.warn?" warn":"")+'">'+s.icon+' '+esc(s.label)+(p.secTier?' · '+esc(p.secTier):'')+'</span>';
+    comp = '<div class="meta">'+nda+sec+'</div>';
+  }
+
   const uEditBtn = i => '<button class="u-edit" data-act="uedit" data-id="'+p.id+'" data-idx="'+i+'" aria-label="Edit this update">Edit</button>';
 
   const hist = (p.updates||[]).slice(1).map((u,i) =>
@@ -711,6 +771,7 @@ function card(p){
   +     '<div class="pname">'+esc(p.name)+'</div>'
   +     '<div class="meta">'+bits.join("")+'</div>'
   +     (due ? '<div class="meta">'+due+'</div>' : '')
+  +     comp
   +   '</div>'
   +   '<span class="pill"><span class="ic" aria-hidden="true" style="color:'+st.color+'">'+st.icon+'</span>'+st.label+'</span>'
   +   '</div>'
@@ -742,19 +803,33 @@ function openEdit(id){
   $("#e_due").value    = p ? (p.due||"") : "";
   $("#e_cad").value    = p ? String(cadence(p)) : "14";
   $("#e_notes").value  = p ? (p.notes||"") : "";
+  $("#e_nda").checked       = !!(p && p.nda);
+  $("#e_secShared").checked = !!(p && p.secShared);
+  $("#e_secStatus").value   = p ? secResult(p) : "";
+  $("#e_secTier").value     = p ? (p.secTier||"") : "";
+  syncVendorBlock();
   $("#e_delete").style.display = p ? "inline-flex" : "none";
   $("#editOverlay").classList.add("open");
   setTimeout(()=>$("#e_name").focus(),60);
 }
+function syncVendorBlock(){
+  $("#e_vendorBlock").style.display = $("#e_type").value==="Vendor" ? "" : "none";
+}
+$("#e_type").onchange = syncVendorBlock;
 $("#e_save").onclick = () => {
   const name = $("#e_name").value.trim();
   if(!name){ toast("Give the project a name"); return; }
+  const external = $("#e_type").value === "Vendor";
   const data = {
     name, status:$("#e_status").value, phase:$("#e_phase").value,
     category:$("#e_cat").value.trim(), type:$("#e_type").value,
     owner:$("#e_owner").value.trim(), vendor:$("#e_vendor").value.trim(),
     milestone:$("#e_ms").value.trim(), due:$("#e_due").value,
-    cadence: parseInt($("#e_cad").value,10), notes:$("#e_notes").value.trim()
+    cadence: parseInt($("#e_cad").value,10), notes:$("#e_notes").value.trim(),
+    nda: external && $("#e_nda").checked,
+    secShared: external && $("#e_secShared").checked,
+    secStatus: external ? $("#e_secStatus").value : "",
+    secTier: external ? $("#e_secTier").value : ""
   };
   if(editingId) Object.assign(state.projects.find(x=>x.id===editingId), data);
   else state.projects.unshift(Object.assign({id:uid(), created:todayISO(), updates:[]}, data));
@@ -857,6 +932,8 @@ function waSummary(){
       const d = daysBetween(p.due);
       s += "\n   🎯 " + (p.milestone||"milestone") + " " + fmt(p.due) + (d<0? " — OVERDUE "+Math.abs(d)+"d" : d<=14? " ("+d+"d)" : "");
     }
+    const g = vendorGaps(p);
+    if(g.length) s += "\n   🔒 " + g.join(" · ");
     if(l) s += "\n   ↳ "+l.text;
     else s += "\n   ↳ _no update logged_";
     return s;

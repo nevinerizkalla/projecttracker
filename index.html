@@ -108,6 +108,7 @@ input:focus,select:focus,textarea:focus,.btn:focus-visible{outline:2px solid var
 .chip.phase{background:var(--accent-soft);border-color:transparent;color:var(--accent);font-weight:600}
 .update{margin-top:9px;padding:9px 10px;background:var(--plane);border-radius:9px;font-size:13.5px;color:var(--ink-2);border:1px solid var(--edge)}
 .update .when{font-size:11.5px;color:var(--muted);margin-bottom:2px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.update .when .when-r{display:flex;align-items:center;gap:10px;flex:none}
 .update .txt{white-space:pre-wrap;word-wrap:break-word;color:var(--ink)}
 .card-actions{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
 .stale{color:var(--warning);font-weight:600}
@@ -120,7 +121,9 @@ details.hist summary:before{content:"▸ "}
 details.hist[open] summary:before{content:"▾ "}
 .hist-item{font-size:12.5px;color:var(--ink-2);padding:6px 0;border-bottom:1px solid var(--line);white-space:pre-wrap}
 .hist-item:last-child{border-bottom:none}
-.hist-item b{color:var(--muted);font-weight:500;font-size:11.5px;display:block}
+.hist-item b{color:var(--muted);font-weight:500;font-size:11.5px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.u-edit{flex:none;background:none;border:0;font:inherit;font-size:11.5px;color:var(--muted);cursor:pointer;padding:3px 7px;margin:-3px -7px;border-radius:6px;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}
+.u-edit:hover{color:var(--ink)}
 
 .overlay{position:fixed;inset:0;background:rgba(11,11,11,.45);display:none;align-items:flex-end;justify-content:center;z-index:50}
 .overlay.open{display:flex}
@@ -340,12 +343,13 @@ label.f textarea{min-height:88px;resize:vertical;font-family:inherit}
         </select>
       </label>
     </div>
-    <div class="row2">
+    <div class="row2" id="u_projrow">
       <label class="f"><span>Next milestone</span><input id="u_ms" placeholder="Optional — update if changed"></label>
       <label class="f"><span>Due date</span><input id="u_due" type="date"></label>
     </div>
     <label class="f"><span>Date of update</span><input id="u_date" type="date"></label>
     <div class="sheet-actions">
+      <button class="btn danger" id="u_delete" style="margin-right:auto;display:none">Delete</button>
       <button class="btn ghost" data-close>Cancel</button>
       <button class="btn primary" id="u_save">Save update</button>
     </div>
@@ -375,7 +379,7 @@ const STATUS = {
 };
 let state = { projects: [], theme: null, rev: 0 };
 let filter = { q:"", cat:"", type:"", scope:"active", sort:"attention", tile:"" };
-let editingId = null, updatingId = null;
+let editingId = null, updatingId = null, updatingIdx = null;
 let cfg = null, tok = null, cloud = false, dirty = false, syncing = false, fileId = null;
 const REDIRECT = location.origin + location.pathname;
 
@@ -696,8 +700,10 @@ function card(p){
   const nudge = needsFollowUp(p)
     ? '<span class="stale">⚠ '+(l ? "no update in "+daysSince(l.date)+"d" : "never updated")+'</span>' : '';
 
-  const hist = (p.updates||[]).slice(1,10).map(u =>
-    '<div class="hist-item"><b>'+fmt(u.date)+(u.status&&STATUS[u.status]?" · "+STATUS[u.status].label:"")+(u.phase?" · "+esc(u.phase):"")+'</b>'+esc(u.text)+'</div>').join("");
+  const uEditBtn = i => '<button class="u-edit" data-act="uedit" data-id="'+p.id+'" data-idx="'+i+'" aria-label="Edit this update">Edit</button>';
+
+  const hist = (p.updates||[]).slice(1).map((u,i) =>
+    '<div class="hist-item"><b><span>'+fmt(u.date)+(u.status&&STATUS[u.status]?" · "+STATUS[u.status].label:"")+(u.phase?" · "+esc(u.phase):"")+'</span>'+uEditBtn(i+1)+'</b>'+esc(u.text)+'</div>').join("");
 
   return ''
   + '<div class="card s-'+p.status+'" data-id="'+p.id+'">'
@@ -709,7 +715,7 @@ function card(p){
   +   '<span class="pill"><span class="ic" aria-hidden="true" style="color:'+st.color+'">'+st.icon+'</span>'+st.label+'</span>'
   +   '</div>'
   +   (l
-      ? '<div class="update"><div class="when"><span>Latest update · '+fmt(l.date)+' ('+ago(l.date)+')</span>'+nudge+'</div><div class="txt">'+esc(l.text)+'</div></div>'
+      ? '<div class="update"><div class="when"><span>Latest update · '+fmt(l.date)+' ('+ago(l.date)+')</span><span class="when-r">'+nudge+uEditBtn(0)+'</span></div><div class="txt">'+esc(l.text)+'</div></div>'
       : '<div class="update"><div class="when"><span>No updates logged yet</span>'+nudge+'</div></div>')
   +   (hist ? '<details class="hist"><summary>Earlier updates ('+(p.updates.length-1)+')</summary>'+hist+'</details>' : '')
   +   (p.notes ? '<details class="hist"><summary>Notes</summary><div class="hist-item">'+esc(p.notes)+'</div></details>' : '')
@@ -763,16 +769,34 @@ $("#e_delete").onclick = () => {
 };
 
 /* ---------- update logger ---------- */
-function openUpdate(id){
-  updatingId = id;
+// Project health mirrors its newest update. Left alone when none remain, so
+// deleting the only entry keeps whatever health the project itself carries.
+function syncHealth(p){
+  const t = (p.updates||[])[0];
+  if(!t) return;
+  if(t.status) p.status = t.status;
+  if(typeof t.phase === "string") p.phase = t.phase;
+}
+function openUpdate(id, idx){
   const p = state.projects.find(x=>x.id===id);
-  $("#updTitle").textContent = "Log update — " + p.name;
-  $("#u_text").value = "";
-  $("#u_status").value = p.status;
-  $("#u_phase").value = p.phase || "";
-  $("#u_date").value = todayISO();
-  $("#u_ms").value = p.milestone || "";
+  if(!p) return;
+  const editing = Number.isInteger(idx);
+  const u = editing ? (p.updates||[])[idx] : null;
+  if(editing && !u){ toast("That update is no longer there"); render(); return; }
+  updatingId = id;
+  updatingIdx = editing ? idx : null;
+
+  $("#updTitle").textContent = (u ? "Edit update — " : "Log update — ") + p.name;
+  $("#u_text").value   = u ? u.text : "";
+  $("#u_status").value = u ? (u.status || p.status) : p.status;
+  $("#u_phase").value  = u ? (u.phase || "") : (p.phase || "");
+  $("#u_date").value   = u ? u.date : todayISO();
+  $("#u_ms").value  = p.milestone || "";
   $("#u_due").value = p.due || "";
+  // Milestone and due date belong to the project, not to a past log entry.
+  $("#u_projrow").style.display = u ? "none" : "";
+  $("#u_delete").style.display  = u ? "inline-flex" : "none";
+  $("#u_save").textContent      = u ? "Save changes" : "Save update";
   $("#updOverlay").classList.add("open");
   setTimeout(()=>$("#u_text").focus(),60);
 }
@@ -780,7 +804,25 @@ $("#u_save").onclick = () => {
   const text = $("#u_text").value.trim();
   if(!text){ toast("Write a short update"); return; }
   const p = state.projects.find(x=>x.id===updatingId);
+  if(!p) return;
   p.updates = p.updates || [];
+
+  if(updatingIdx !== null){
+    const u = p.updates[updatingIdx];
+    if(!u){ toast("That update is no longer there"); render(); closeAll(); return; }
+    const wasLatest = p.updates[0] === u;
+    u.date   = $("#u_date").value || u.date;
+    u.text   = text;
+    u.status = $("#u_status").value;
+    u.phase  = $("#u_phase").value;
+    p.updates.sort((a,b)=> String(b.date).localeCompare(String(a.date)));
+    // Health follows the newest entry — same rule as logging one. Re-dating an
+    // entry can change which one that is, so sync whenever the top is involved.
+    if(wasLatest || p.updates[0] === u) syncHealth(p);
+    save(); render(); closeAll(); toast("Update edited");
+    return;
+  }
+
   p.updates.unshift({date:$("#u_date").value||todayISO(), text, status:$("#u_status").value, phase:$("#u_phase").value});
   p.updates.sort((a,b)=> String(b.date).localeCompare(String(a.date)));
   p.status = $("#u_status").value;
@@ -788,6 +830,19 @@ $("#u_save").onclick = () => {
   p.milestone = $("#u_ms").value.trim();
   p.due = $("#u_due").value;
   save(); render(); closeAll(); toast("Update logged");
+};
+$("#u_delete").onclick = () => {
+  if(updatingIdx === null) return;
+  const p = state.projects.find(x=>x.id===updatingId);
+  const u = p && (p.updates||[])[updatingIdx];
+  if(!u) return;
+  const snip = u.text.length > 100 ? u.text.slice(0,100)+"…" : u.text;
+  if(!confirm('Delete this update from "'+p.name+'"?\n\n'+fmt(u.date)+' — '+snip)) return;
+  const wasLatest = updatingIdx === 0;
+  p.updates.splice(updatingIdx,1);
+  // Removing the newest entry rolls health back to the one before it.
+  if(wasLatest) syncHealth(p);
+  save(); render(); closeAll(); toast("Update deleted");
 };
 
 /* ---------- WhatsApp summary ---------- */
@@ -906,14 +961,18 @@ async function showAccount(){
 }
 
 /* ---------- wiring ---------- */
-function closeAll(){ document.querySelectorAll(".overlay").forEach(o=>o.classList.remove("open")); editingId=updatingId=null; }
+function closeAll(){ document.querySelectorAll(".overlay").forEach(o=>o.classList.remove("open")); editingId=updatingId=updatingIdx=null; }
 document.addEventListener("click", e => {
   if(e.target.closest("[data-close]")){ closeAll(); return; }
   if(e.target.classList.contains("overlay")){ closeAll(); return; }
   const t = e.target.closest("[data-tile]");
   if(t){ filter.tile = (filter.tile===t.dataset.tile) ? "" : t.dataset.tile; render(); return; }
   const b = e.target.closest("[data-act]");
-  if(b){ b.dataset.act==="edit" ? openEdit(b.dataset.id) : openUpdate(b.dataset.id); }
+  if(b){
+    if(b.dataset.act==="edit")       openEdit(b.dataset.id);
+    else if(b.dataset.act==="uedit") openUpdate(b.dataset.id, parseInt(b.dataset.idx,10));
+    else                             openUpdate(b.dataset.id);
+  }
 });
 document.addEventListener("keydown", e => { if(e.key==="Escape") closeAll(); });
 $("#addBtn").onclick = () => openEdit(null);

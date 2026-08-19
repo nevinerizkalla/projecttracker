@@ -608,7 +608,9 @@ async function pull(){
   try{
     setSync("busy","Syncing…");
     const d = await readDrive();
-    if(!dirty && d.rev >= state.rev){
+    // A missing file has nothing to adopt. Without this guard its empty rev-0
+    // payload overwrites local projects, and the push below saves the emptiness.
+    if(!dirty && !d.missing && d.rev >= state.rev){
       state.projects = d.projects;
       state.rev = d.rev;
       cacheLocal(); render();

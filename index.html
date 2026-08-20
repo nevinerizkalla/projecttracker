@@ -491,7 +491,7 @@ button.day:hover{border-color:var(--accent-mid);background:var(--surface-1)}
       <option value="active">Active only</option>
       <option value="all">All projects</option>
       <option value="done">Done only</option>
-      <option value="archived">Archived</option>
+      <option value="archived">Archived only</option>
     </select>
     <select class="filter" id="fSort">
       <option value="attention">Sort: needs attention</option>
@@ -1130,11 +1130,13 @@ function card(p){
   + '</div>';
 }
 /* An archived card leads with the way back in rather than with Log update --
-   nothing on the shelf is being worked, so there is nothing to report on it. */
+   nothing on the shelf is being worked, so there is nothing to report on it.
+   The label is "Unarchive", not "Restore": Restore is already the overflow
+   menu's word for replacing every project from a JSON backup. */
 function actions(p){
   const edit = '<button class="btn sm" data-act="edit" data-id="'+p.id+'">'+ic("pencil","s")+'Edit</button>';
   if(isArchived(p))
-    return '<button class="btn sm primary" data-act="restore" data-id="'+p.id+'">'+ic("unarch","s")+'Restore</button>' + edit;
+    return '<button class="btn sm primary" data-act="restore" data-id="'+p.id+'">'+ic("unarch","s")+'Unarchive</button>' + edit;
   return '<button class="btn sm primary" data-act="update" data-id="'+p.id+'">'+ic("plus","s")+'Log update</button>'
        + edit
        + '<button class="btn sm" data-act="archive" data-id="'+p.id+'">'+ic("archive","s")+'Archive</button>';
@@ -1258,7 +1260,7 @@ function openEdit(id){
   $("#e_secTier").value     = p ? (p.secTier||"") : "";
   syncVendorBlock();
   const shelved = !!(p && isArchived(p));
-  $("#e_archive").innerHTML = shelved ? ic("unarch","s")+"Restore" : ic("archive","s")+"Archive";
+  $("#e_archive").innerHTML = shelved ? ic("unarch","s")+"Unarchive" : ic("archive","s")+"Archive";
   $("#e_archive").style.display = p ? "inline-flex" : "none";
   $("#e_delete").style.display = p ? "inline-flex" : "none";
   $("#editOverlay").classList.add("open");
@@ -1305,7 +1307,7 @@ function setArchived(id, on){
   if(on){ p.archived = true; p.archivedAt = todayISO(); }
   else  { p.archived = false; delete p.archivedAt; }
   save(); render();
-  toast(on ? 'Archived "'+p.name+'"' : 'Restored "'+p.name+'"');
+  toast(on ? 'Archived "'+p.name+'"' : 'Unarchived "'+p.name+'"');
 }
 $("#e_archive").onclick = () => {
   if(!editingId) return;

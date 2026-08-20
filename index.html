@@ -172,6 +172,11 @@ select.filter{background:var(--surface-1);border:1px solid var(--edge);border-ra
 .card.s-blocked{background:var(--wash-critical);border-color:var(--critical-edge)}
 .card.s-at-risk{background:var(--wash-serious);border-color:var(--serious-edge)}
 .card.s-done{opacity:.72}
+/* Archived reads quieter than done and says so on the card itself, because the
+   filter that surfaced it is off screen once you have scrolled. */
+.card.arch{background:var(--surface-2);border-style:dashed;border-color:var(--line)}
+.card.arch .pname{color:var(--ink-2)}
+.card.arch .pill{opacity:.8}
 .card-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .card-h .grow{flex:1;min-width:0}
 .pname{font-weight:640;font-size:16.5px;letter-spacing:-.012em;line-height:1.3;margin:0;overflow-wrap:break-word}
@@ -224,6 +229,12 @@ select.filter{background:var(--surface-1);border:1px solid var(--edge);border-ra
 .card-actions .spacer{flex:1}
 .stale{color:var(--serious-ink);font-weight:700;display:inline-flex;align-items:center;gap:5px}
 .empty{text-align:center;color:var(--muted);padding:40px 16px;border:1px dashed var(--line);border-radius:var(--radius)}
+/* A way into and back out of the archive that does not depend on spotting the
+   scope dropdown -- archived projects are otherwise invisible from the list. */
+.arch-note{display:flex;justify-content:center;margin-top:18px}
+.arch-note button{background:none;border:0;font:inherit;font-size:12.5px;font-weight:600;color:var(--muted);
+  cursor:pointer;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:var(--r-ctl)}
+.arch-note button:hover{background:var(--surface-2);color:var(--ink-2)}
 
 details.hist{margin-top:2px}
 details.hist summary{font-size:12px;color:var(--muted);cursor:pointer;list-style:none;font-weight:600;
@@ -372,11 +383,14 @@ button.day:hover{border-color:var(--accent-mid);background:var(--surface-1)}
   select.filter{flex:1;min-width:calc(50% - 4px)}
   .sub{width:100%}
   .card-actions .btn{height:40px}
+  /* Four across (delete, archive, cancel, save) needs the tighter padding to
+     stay on one line on a 360px phone. */
+  .sheet-actions .btn{padding:0 12px}
   .pickr{grid-template-columns:repeat(2, minmax(0, 1fr))}
 }
 
 @media print{
-  .controls,.fab,.card-actions,.hdr-actions,.tiles,.synced,.views,.calbar .btn,.menuwrap,.u-edit{display:none!important}
+  .controls,.fab,.card-actions,.hdr-actions,.tiles,.synced,.views,.calbar .btn,.menuwrap,.u-edit,.arch-note{display:none!important}
   body{background:#fff}
   .card,.crow{break-inside:avoid;box-shadow:none;background:#fff}
   .cards{grid-template-columns:minmax(0, 1fr)}
@@ -477,6 +491,7 @@ button.day:hover{border-color:var(--accent-mid);background:var(--surface-1)}
       <option value="active">Active only</option>
       <option value="all">All projects</option>
       <option value="done">Done only</option>
+      <option value="archived">Archived</option>
     </select>
     <select class="filter" id="fSort">
       <option value="attention">Sort: needs attention</option>
@@ -585,7 +600,8 @@ button.day:hover{border-color:var(--accent-mid);background:var(--surface-1)}
     </label>
     <label class="f"><span>Notes (optional)</span><textarea id="e_notes" placeholder="Scope, contract ref, dependencies…"></textarea></label>
     <div class="sheet-actions">
-      <button class="btn danger" id="e_delete" style="margin-right:auto">Delete</button>
+      <button class="btn danger" id="e_delete">Delete</button>
+      <button class="btn" id="e_archive" style="margin-right:auto">Archive</button>
       <button class="btn ghost" data-close>Cancel</button>
       <button class="btn primary" id="e_save">Save</button>
     </div>
@@ -663,7 +679,9 @@ const ICON = {
   dashed :'<circle cx="12" cy="12" r="8.2" stroke-dasharray="2.4 3"/>',
   check  :'<path d="M4.8 12.6l4.6 4.6L19.2 7"/>',
   plus   :'<path d="M12 5.2v13.6M5.2 12h13.6"/>',
-  pencil :'<path d="M4.6 19.4h4l9.9-9.9a2.1 2.1 0 0 0-3-3l-9.9 9.9z"/><path d="M14.4 6.6l3 3"/>'
+  pencil :'<path d="M4.6 19.4h4l9.9-9.9a2.1 2.1 0 0 0-3-3l-9.9 9.9z"/><path d="M14.4 6.6l3 3"/>',
+  archive:'<rect x="3.4" y="4.2" width="17.2" height="4.6" rx="1.5"/><path d="M5.3 8.8v9.4a2 2 0 0 0 2 2h9.4a2 2 0 0 0 2-2V8.8"/><path d="M9.9 12.6h4.2"/>',
+  unarch :'<rect x="3.4" y="4.2" width="17.2" height="4.6" rx="1.5"/><path d="M5.3 8.8v9.4a2 2 0 0 0 2 2h9.4a2 2 0 0 0 2-2V8.8"/><path d="M12 17.2v-5.4M9.7 14.1 12 11.8l2.3 2.3"/>'
 };
 function ic(name, cls){
   return '<svg class="i'+(cls ? " "+cls : "")+'" viewBox="0 0 24 24" aria-hidden="true">'+(ICON[name]||"")+'</svg>';
@@ -704,14 +722,19 @@ function esc(s){ return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&
 function toast(m){ const t=$("#toast"); t.textContent=m; t.classList.add("show"); clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove("show"),2400); }
 function latest(p){ return (p.updates&&p.updates.length) ? p.updates[0] : null; }
 function isActive(p){ return p.status!=="done"; }
-function isOverdue(p){ return p.due && isActive(p) && daysBetween(p.due) < 0; }
+/* Archived is its own axis, deliberately not a seventh health state: a project
+   can be shelved at any health, and shelving one must not rewrite the history
+   that says how it was going when you stopped. Everything that counts, chases
+   or nags -- tiles, calendar, follow-ups, the WhatsApp summary -- skips these. */
+function isArchived(p){ return !!p.archived; }
+function isOverdue(p){ return !!p.due && isActive(p) && !isArchived(p) && daysBetween(p.due) < 0; }
 function cadence(p){ return p.cadence===0 ? 0 : (p.cadence || 14); }
 function needsFollowUp(p){
-  if(!isActive(p) || p.status==="on-hold" || cadence(p)===0) return false;
+  if(isArchived(p) || !isActive(p) || p.status==="on-hold" || cadence(p)===0) return false;
   const l = latest(p);
   return l ? daysSince(l.date) >= cadence(p) : daysSince(p.created||todayISO()) >= cadence(p);
 }
-function needsAttention(p){ return isActive(p) && (p.status==="blocked" || p.status==="at-risk" || isOverdue(p)); }
+function needsAttention(p){ return !isArchived(p) && isActive(p) && (p.status==="blocked" || p.status==="at-risk" || isOverdue(p)); }
 
 /* ---------- vendor compliance ---------- */
 /* Only external work carries these. Blank counts as a gap rather than as "fine" --
@@ -927,13 +950,16 @@ async function push(){
 /* ---------- render ---------- */
 function render(){
   const ps = state.projects;
-  const active = ps.filter(isActive);
-  const attn = ps.filter(needsAttention);
-  const soon = ps.filter(p=>p.due && isActive(p) && daysBetween(p.due)>=0 && daysBetween(p.due)<=14);
-  const follow = ps.filter(needsFollowUp);
+  const shelf = ps.filter(isArchived);
+  const open  = ps.filter(p=>!isArchived(p));
+  const active = open.filter(isActive);
+  const attn = open.filter(needsAttention);
+  const soon = open.filter(p=>p.due && isActive(p) && daysBetween(p.due)>=0 && daysBetween(p.due)<=14);
+  const follow = open.filter(needsFollowUp);
 
   $("#subtitle").textContent = ps.length
-    ? active.length + " active · " + active.filter(p=>p.type==="Vendor").length + " with vendors · " + ps.filter(p=>!isActive(p)).length + " done"
+    ? active.length + " active · " + active.filter(p=>p.type==="Vendor").length + " with vendors · " + open.filter(p=>!isActive(p)).length + " done"
+      + (shelf.length ? " · " + shelf.length + " archived" : "")
     : "Add your first project to get started";
 
   /* Attention first: the tile that should pull your eye is the one on the left. */
@@ -942,7 +968,7 @@ function render(){
     tile("soon", soon.length, "Due within 14 days", "cal"),
     tile("follow", follow.length, "Gone quiet", "clock"),
     tile("", active.length, "Active", "checkc"),
-    tile("all", ps.length, "All projects", "stack")
+    tile("all", open.length, "All projects", "stack")
   ].join("");
 
   const cats = [...new Set(ps.map(p=>p.category).filter(Boolean))].sort();
@@ -966,11 +992,14 @@ function render(){
   });
   if(isCal){ renderCal(); return; }
 
-  let rows = ps.slice();
-  if(filter.tile==="attn") rows = rows.filter(needsAttention);
+  /* The archive is a place you go, not a facet you stack -- the tiles and the
+     other scopes all speak for live work only, so they never mix the two. */
+  let rows = (filter.scope==="archived" ? shelf : open).slice();
+  if(filter.scope==="archived"){ /* the shelf, whatever health each one carries */ }
+  else if(filter.tile==="attn") rows = rows.filter(needsAttention);
   else if(filter.tile==="soon") rows = rows.filter(p=>p.due&&isActive(p)&&daysBetween(p.due)>=0&&daysBetween(p.due)<=14);
   else if(filter.tile==="follow") rows = rows.filter(needsFollowUp);
-  else if(filter.tile==="all"){ /* everything, done included -- scope deliberately does not apply */ }
+  else if(filter.tile==="all"){ /* everything unarchived, done included -- scope deliberately does not apply */ }
   else if(filter.scope==="active") rows = rows.filter(isActive);
   else if(filter.scope==="done") rows = rows.filter(p=>!isActive(p));
 
@@ -986,7 +1015,10 @@ function render(){
 
   let html = "";
   if(!rows.length){
-    html = '<div class="empty">' + (ps.length ? "Nothing matches this filter." : "No projects yet. Tap <b>New project</b> to add one.") + '</div>';
+    const msg = filter.scope==="archived"
+      ? (shelf.length ? "Nothing matches this filter." : "Nothing archived yet. Archiving a project keeps it and its history, just off the main list.")
+      : (ps.length ? "Nothing matches this filter." : "No projects yet. Tap <b>New project</b> to add one.");
+    html = '<div class="empty">' + msg + '</div>';
   } else if(filter.sort==="phase" || filter.sort==="category"){
     const keyOf = p => filter.sort==="phase" ? (p.phase||"No phase set") : (p.category||"Uncategorised");
     const order = filter.sort==="phase" ? PHASES.concat(["No phase set"]) : [...new Set(rows.map(keyOf))].sort();
@@ -999,6 +1031,11 @@ function render(){
   } else {
     html = '<div class="cards">' + rows.map(card).join("") + '</div>';
   }
+  if(filter.scope==="archived")
+    html += '<div class="arch-note"><button data-scope="active">' + ic("checkc","s") + 'Back to active projects</button></div>';
+  else if(shelf.length)
+    html += '<div class="arch-note"><button data-scope="archived">' + ic("archive","s")
+          + 'View ' + shelf.length + ' archived project' + (shelf.length>1?"s":"") + '</button></div>';
   $("#list").innerHTML = html;
 }
 function tile(k,n,l,icon){
@@ -1019,8 +1056,10 @@ function stepper(p){
 function dueChip(p){
   if(!p.due) return p.milestone ? '<div class="dl"><span class="mst">'+ic("flag","s")+esc(p.milestone)+'</span></div>' : "";
   const d = daysBetween(p.due);
-  const cls = !isActive(p) ? "chip" : isOverdue(p) ? "chip bad" : d<=14 ? "chip warn" : "chip";
-  const rel = !isActive(p) ? "" : (d<0 ? " &middot; "+Math.abs(d)+" days overdue" : d===0 ? " &middot; today" : " &middot; in "+d+" days");
+  // Done or archived: the date is a record, not a countdown, so it loses the colour.
+  const quiet = !isActive(p) || isArchived(p);
+  const cls = quiet ? "chip" : isOverdue(p) ? "chip bad" : d<=14 ? "chip warn" : "chip";
+  const rel = quiet ? "" : (d<0 ? " &middot; "+Math.abs(d)+" days overdue" : d===0 ? " &middot; today" : " &middot; in "+d+" days");
   return '<div class="dl">'
     + '<span class="mst">'+ic("flag","s")+esc(p.milestone||"Milestone")+'</span>'
     + '<span class="'+cls+'">'+ic("cal","s")+fmt(p.due)+rel+'</span></div>';
@@ -1069,11 +1108,14 @@ function card(p){
     '<div class="hist-item"><b><span>'+fmt(u.date)+(u.status&&STATUS[u.status]?" &middot; "+STATUS[u.status].label:"")+(u.phase?" &middot; "+esc(u.phase):"")+'</span>'+uEditBtn(i+1)+'</b>'+esc(u.text)+'</div>').join("");
 
   return ''
-  + '<div class="card s-'+p.status+'" data-id="'+p.id+'">'
+  + '<div class="card s-'+p.status+(isArchived(p)?" arch":"")+'" data-id="'+p.id+'">'
   +   '<div class="card-h">'
   +     '<div class="pname">'+esc(p.name)+'</div>'
   +     '<span class="pill s-'+p.status+'">'+ic(st.icon,"s")+st.label+'</span>'
   +   '</div>'
+  +   (isArchived(p)
+      ? '<div class="dl"><span class="chip">'+ic("archive","s")+'Archived'+(p.archivedAt ? ' &middot; '+esc(fmt(p.archivedAt)) : '')+'</span></div>'
+      : '')
   +   stepper(p)
   +   '<div class="rule"></div>'
   +   '<div class="meta">'+bits.join("")+'</div>'
@@ -1084,20 +1126,27 @@ function card(p){
       : '<div class="update none"><div class="when"><span>No updates logged yet</span>'+nudge+'</div></div>')
   +   (hist ? '<details class="hist"><summary>Earlier updates ('+(p.updates.length-1)+')</summary>'+hist+'</details>' : '')
   +   (p.notes ? '<details class="hist"><summary>Notes</summary><div class="hist-item">'+esc(p.notes)+'</div></details>' : '')
-  +   '<div class="card-actions">'
-  +     '<button class="btn sm primary" data-act="update" data-id="'+p.id+'">'+ic("plus","s")+'Log update</button>'
-  +     '<button class="btn sm" data-act="edit" data-id="'+p.id+'">'+ic("pencil","s")+'Edit</button>'
-  +   '</div>'
+  +   '<div class="card-actions">'+actions(p)+'</div>'
   + '</div>';
+}
+/* An archived card leads with the way back in rather than with Log update --
+   nothing on the shelf is being worked, so there is nothing to report on it. */
+function actions(p){
+  const edit = '<button class="btn sm" data-act="edit" data-id="'+p.id+'">'+ic("pencil","s")+'Edit</button>';
+  if(isArchived(p))
+    return '<button class="btn sm primary" data-act="restore" data-id="'+p.id+'">'+ic("unarch","s")+'Restore</button>' + edit;
+  return '<button class="btn sm primary" data-act="update" data-id="'+p.id+'">'+ic("plus","s")+'Log update</button>'
+       + edit
+       + '<button class="btn sm" data-act="archive" data-id="'+p.id+'">'+ic("archive","s")+'Archive</button>';
 }
 
 /* ---------- calendar view ---------- */
-/* Outstanding = still open and dated. Done projects drop off the calendar entirely,
-   the same rule the "Due <=14 days" tile uses. */
+/* Outstanding = still open, dated and not shelved. Done and archived projects drop
+   off the calendar entirely, the same rule the "Due <=14 days" tile uses. */
 const WEEKDAYS = Array.from({length:7}, (_,i) =>
   new Date(2024,8,1+i).toLocaleDateString(undefined,{weekday:"short"}));   // 1 Sep 2024 was a Sunday
 function isoOf(d){ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
-function deadlines(){ return state.projects.filter(p => p.due && isActive(p)); }
+function deadlines(){ return state.projects.filter(p => p.due && isActive(p) && !isArchived(p)); }
 function calGoto(y, m){
   const d = new Date(y, m, 1);                 // rolls the year over for m = -1 or 12
   calv.y = d.getFullYear(); calv.m = d.getMonth(); calv.sel = "";
@@ -1178,10 +1227,7 @@ function calRow(p, showDate){
    +     '<span class="chip '+(od?"bad":d<=14?"warn":"")+'">'+ic("cal","s")+rel+'</span>'
    +   '</div>'
    +   '<div class="meta">'+bits.join("")+'</div>'
-   +   '<div class="card-actions">'
-   +     '<button class="btn sm primary" data-act="update" data-id="'+p.id+'">'+ic("plus","s")+'Log update</button>'
-   +     '<button class="btn sm" data-act="edit" data-id="'+p.id+'">'+ic("pencil","s")+'Edit</button>'
-   +   '</div>'
+   +   '<div class="card-actions">'+actions(p)+'</div>'
    + '</div></div>';
 }
 function setView(v){
@@ -1211,6 +1257,9 @@ function openEdit(id){
   $("#e_secStatus").value   = p ? secResult(p) : "";
   $("#e_secTier").value     = p ? (p.secTier||"") : "";
   syncVendorBlock();
+  const shelved = !!(p && isArchived(p));
+  $("#e_archive").innerHTML = shelved ? ic("unarch","s")+"Restore" : ic("archive","s")+"Archive";
+  $("#e_archive").style.display = p ? "inline-flex" : "none";
   $("#e_delete").style.display = p ? "inline-flex" : "none";
   $("#editOverlay").classList.add("open");
   setTimeout(()=>$("#e_name").focus(),60);
@@ -1244,6 +1293,26 @@ $("#e_delete").onclick = () => {
   if(!confirm('Delete "'+p.name+'" and its update history?')) return;
   state.projects = state.projects.filter(x=>x.id!==editingId);
   save(); render(); closeAll(); toast("Deleted");
+};
+
+/* ---------- archive ---------- */
+/* Archiving is not deleting. The project, its health, its dates and its whole
+   update history stay exactly as they are -- it just stops counting towards the
+   working set, and one tap puts it back. No confirm for that reason. */
+function setArchived(id, on){
+  const p = state.projects.find(x=>x.id===id);
+  if(!p) return;
+  if(on){ p.archived = true; p.archivedAt = todayISO(); }
+  else  { p.archived = false; delete p.archivedAt; }
+  save(); render();
+  toast(on ? 'Archived "'+p.name+'"' : 'Restored "'+p.name+'"');
+}
+$("#e_archive").onclick = () => {
+  if(!editingId) return;
+  const p = state.projects.find(x=>x.id===editingId);
+  if(!p) return;
+  setArchived(editingId, !isArchived(p));
+  closeAll();
 };
 
 /* ---------- update logger ---------- */
@@ -1338,7 +1407,7 @@ $("#u_delete").onclick = () => {
 
 /* ---------- WhatsApp summary ---------- */
 function waSummary(){
-  const ps = state.projects.filter(isActive);
+  const ps = state.projects.filter(p => isActive(p) && !isArchived(p));
   if(!ps.length) return "No active projects.";
   const line = p => {
     const who = p.type==="Vendor" ? (p.vendor||"vendor") : "in-house";
@@ -1466,13 +1535,22 @@ document.addEventListener("click", e => {
   if(v){ setView(v.dataset.view); return; }
   const day = e.target.closest("[data-day]");
   if(day){ calv.sel = (calv.sel===day.dataset.day) ? "" : day.dataset.day; renderCal(); return; }
+  const sc = e.target.closest("[data-scope]");
+  if(sc){ setScope(sc.dataset.scope); return; }
   const t = e.target.closest("[data-tile]");
-  if(t){ filter.tile = (filter.tile===t.dataset.tile) ? "" : t.dataset.tile; render(); return; }
+  if(t){
+    filter.tile = (filter.tile===t.dataset.tile) ? "" : t.dataset.tile;
+    // Every tile counts live work, so reaching for one steps back out of the archive.
+    if(filter.scope==="archived"){ filter.scope = "active"; $("#fScope").value = "active"; }
+    render(); return;
+  }
   const b = e.target.closest("[data-act]");
   if(b){
-    if(b.dataset.act==="edit")       openEdit(b.dataset.id);
-    else if(b.dataset.act==="uedit") openUpdate(b.dataset.id, parseInt(b.dataset.idx,10));
-    else                             openUpdate(b.dataset.id);
+    if(b.dataset.act==="edit")         openEdit(b.dataset.id);
+    else if(b.dataset.act==="uedit")   openUpdate(b.dataset.id, parseInt(b.dataset.idx,10));
+    else if(b.dataset.act==="archive") setArchived(b.dataset.id, true);
+    else if(b.dataset.act==="restore") setArchived(b.dataset.id, false);
+    else                               openUpdate(b.dataset.id);
   }
 });
 document.addEventListener("keydown", e => { if(e.key==="Escape") closeAll(); });
@@ -1497,7 +1575,12 @@ $("#calToday").onclick = () => { const t = new Date(); calGoto(t.getFullYear(), 
 $("#q").oninput = e => { filter.q = e.target.value; render(); };
 $("#fCat").onchange = e => { filter.cat = e.target.value; render(); };
 $("#fType").onchange = e => { filter.type = e.target.value; render(); };
-$("#fScope").onchange = e => { filter.scope = e.target.value; filter.tile=""; render(); };
+function setScope(v){
+  filter.scope = v; filter.tile = "";
+  $("#fScope").value = v;
+  if(view !== "list") setView("list"); else render();
+}
+$("#fScope").onchange = e => setScope(e.target.value);
 $("#fSort").onchange = e => { filter.sort = e.target.value; render(); };
 $("#themeBtn").onclick = () => {
   const cur = document.documentElement.getAttribute("data-theme");
